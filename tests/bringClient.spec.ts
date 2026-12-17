@@ -1,3 +1,4 @@
+import { BringError } from 'bring-shopping';
 import { BringClient } from '../src/bringClient';
 
 const mockLogin = jest.fn();
@@ -15,6 +16,7 @@ jest.mock('bring-shopping', () => {
   });
   const base64Url = Buffer.from(token).toString('base64');
   return {
+    BringError: jest.requireActual('bring-shopping').BringError,
     BringApi: jest.fn().mockImplementation(() => ({
       login: mockLogin,
       getItems: mockGetItems,
@@ -47,6 +49,34 @@ describe('BringClient functionality', () => {
     }) as unknown as typeof fetch;
   });
 
+  function failure(status: number) {
+    return new BringError({ status, error: 'internal details', path: '', timestamp: '' });
+  }
+  test('refreshes an expired session once for reads', async () => {
+    mockGetItems.mockRejectedValueOnce(failure(401)).mockResolvedValueOnce({ purchase: [], recently: [] });
+    await new BringClient().getItems('list1');
+    expect(mockLogin).toHaveBeenCalledTimes(2);
+    expect(mockGetItems).toHaveBeenCalledTimes(2);
+  });
+  test('stops after one unauthorized write retry', async () => {
+    jest
+      .mocked(fetch)
+      .mockResolvedValueOnce(new Response('', { status: 401 }))
+      .mockResolvedValueOnce(new Response('', { status: 401 }));
+    await expect(new BringClient().saveItem('list1', 'Milk', '1')).rejects.toThrow('Authentication failed');
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(mockLogin).toHaveBeenCalledTimes(2);
+  });
+  test.each([
+    [403, 'Access denied'],
+    [404, 'not found'],
+    [429, 'Wait before retrying'],
+    [503, 'temporarily unavailable'],
+  ] as const)('handles %i without replaying', async (status, message) => {
+    mockGetItems.mockRejectedValueOnce(failure(status));
+    await expect(new BringClient().getItems('list1')).rejects.toThrow(message);
+    expect(mockGetItems).toHaveBeenCalledTimes(1);
+  });
   test('getItems adds itemId to purchase and recently items', async () => {
     const response = {
       purchase: [{ name: 'Milk', specification: '1L' }],

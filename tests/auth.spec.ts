@@ -10,6 +10,7 @@ const mockBringOptions: { mail: string; password: string }[] = [];
 
 jest.mock('bring-shopping', () => {
   return {
+    BringError: jest.requireActual('bring-shopping').BringError,
     BringApi: jest.fn().mockImplementation((options: { mail: string; password: string }) => {
       mockBringOptions.push(options);
       const token = JSON.stringify({

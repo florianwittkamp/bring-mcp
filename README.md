@@ -42,7 +42,7 @@ This is the recommended and most portable configuration. It ensures you always u
 
 ### Prerequisites
 
-- Node.js 22 or newer, including `npm`/`npx`
+- Node.js 24 or newer, including `npm`/`npx`
 - ChatGPT developer-mode access
 - `Tunnels Read + Use` permissions in the relevant OpenAI Platform organization
 - A tunnel ID and runtime API key from [OpenAI Platform tunnel settings](https://platform.openai.com/settings/organization/tunnels)
@@ -84,7 +84,7 @@ Keep this process running while using the integration. The environment variables
 1. In ChatGPT, open **Settings → Security and login** and enable **Developer mode**.
 2. Open [ChatGPT Plugins](https://chatgpt.com/plugins) and select the plus button to create a developer-mode app.
 3. Enter a name and description, choose **Tunnel** under **Connection**, and select the tunnel created above (or enter its `tunnel_id`).
-4. Create the connection and review the 16 discovered Bring! tools.
+4. Create the connection and review the 19 discovered Bring! tools.
 5. Start a new chat, enable the Bring connection from the tools menu, and try a request such as “Show my Bring shopping lists.”
 
 If ChatGPT cannot discover the server, make sure `tunnel-client run` is still active, rerun the `doctor` command, and verify that the tunnel is associated with the correct ChatGPT workspace. Secure MCP Tunnel is intended for private connections and developer-mode testing; publishing a public ChatGPT plugin requires a stable public HTTPS MCP endpoint.
@@ -115,6 +115,9 @@ If ChatGPT cannot discover the server, make sure `tunnel-client run` is still ac
 - **`getItems`**: Get all items from a specific shopping list
 - **`getItemsDetails`**: Get details for items in a list
 - **`saveItem`**: Save an item to a shopping list with optional specification
+- **`updateItem`** replaces the entire specification (such as "2 L") of an existing pending item by exact name. Send an empty string to clear it.
+- **`getShoppingHistory`** returns the recently used items in Bring! order, without timestamps or a complete purchase log.
+- **`markMultipleItemsAsPurchased`** checks off pending items by exact name. Review the purchased, missing, failed and unprocessed names before retrying. Changes are sequential and not atomic.
 - **`saveItemBatch`**: Save multiple items to a shopping list in one operation
 - **`removeItem`**: Remove an item from a specific shopping list
 - **`moveToRecentList`**: Move an item to the recently used items list

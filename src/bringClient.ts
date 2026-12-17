@@ -1,7 +1,26 @@
-import { BringApi } from 'bring-shopping';
+import { BringApi, BringError, type GetItemsResponseEntry } from 'bring-shopping';
+
+function statusOf(error: unknown) {
+  return error instanceof BringError ? error.status : undefined;
+}
+
+function explainError(error: unknown) {
+  const status = statusOf(error);
+  if (status === undefined) return error;
+  if (status === 200) return new Error('Bring! returned an application error. Check your account and request.');
+  const messages: Record<number, string> = {
+    401: 'Authentication failed. Check your Bring! credentials.',
+    403: 'Access denied. Check list permissions.',
+    404: 'List or item not found.',
+    429: 'Too many requests. Wait before retrying.',
+  };
+  const message =
+    messages[status] ?? (status >= 500 ? 'Bring! is temporarily unavailable.' : 'Bring! rejected the request.');
+  return new Error(`Bring! request failed (${status}): ${message}`, { cause: error });
+}
 
 export class BringClient {
-  private bring: BringApi;
+  private readonly bring: BringApi;
   private isLoggedIn = false;
   private tokenExpiresAt: Date | undefined;
 
@@ -19,8 +38,18 @@ export class BringClient {
     try {
       await this.bring.login();
       this.isLoggedIn = true;
-      const bearerToken = this.bring['bearerToken'] as string;
-      const payload = JSON.parse(Buffer.from(bearerToken.split('.')[1], 'base64').toString());
+      const bearerToken = this.bring['bearerToken'];
+      if (!bearerToken) throw new Error('Missing Bring! access token.');
+      const payload: unknown = JSON.parse(Buffer.from(bearerToken.split('.')[1], 'base64url').toString());
+      if (
+        !payload ||
+        typeof payload !== 'object' ||
+        !('exp' in payload) ||
+        typeof payload.exp !== 'number' ||
+        !Number.isFinite(payload.exp)
+      ) {
+        throw new Error('Invalid Bring! token expiration.');
+      }
       this.tokenExpiresAt = new Date((payload.exp - 10000) * 1000);
     } catch (error) {
       this.isLoggedIn = false; // Ensure isLoggedIn is false if login fails
@@ -29,56 +58,36 @@ export class BringClient {
   }
 
   private async ensureLoggedIn() {
-    if (!this.isLoggedIn || !this.tokenExpiresAt || Date.now() > this.tokenExpiresAt?.getTime()) {
+    if (!this.isLoggedIn || !this.tokenExpiresAt || Date.now() > this.tokenExpiresAt.getTime()) {
       await this._login();
     }
   }
 
+  private async request<T>(operation: () => Promise<T>): Promise<T> {
+    try {
+      await this.ensureLoggedIn();
+      try {
+        return await operation();
+      } catch (error) {
+        if (statusOf(error) !== 401) throw error;
+        await this._login();
+        return await operation();
+      }
+    } catch (error) {
+      throw explainError(error);
+    }
+  }
+
   async loadLists() {
-    await this.ensureLoggedIn();
-    return this.bring.loadLists();
+    return this.request(() => this.bring.loadLists());
   }
   async getItems(listUuid: string) {
-    await this.ensureLoggedIn();
-    const listDetails = await this.bring.getItems(listUuid);
-
-    // Define an interface for the item structure
-    interface BringItem {
-      name: string;
-      specification: string;
-      itemId?: string;
-      // Add other potential properties if known
-    }
-
-    // Helper function to add itemId to items in an array
-    const addItemIdToItems = (items: BringItem[]): BringItem[] => {
-      if (Array.isArray(items)) {
-        return items.map((item) => ({
-          ...item,
-          itemId: item.name, // Set itemId to be the same as name
-        }));
-      }
-      return items; // Return original if not an array
-    };
-
-    // Add itemId to items in purchase and recently arrays
-    if (listDetails && typeof listDetails === 'object') {
-      // The bring.getItems() response type might not exactly match BringItem initially (e.g. missing itemId)
-      // So, we cast to unknown first, then to BringItem[] for the transformation.
-      // This acknowledges that we are intentionally reshaping the data.
-      if (listDetails.purchase) {
-        listDetails.purchase = addItemIdToItems(listDetails.purchase as unknown as BringItem[]);
-      }
-      if (listDetails.recently) {
-        listDetails.recently = addItemIdToItems(listDetails.recently as unknown as BringItem[]);
-      }
-    }
-
-    return listDetails;
+    const list = await this.request(() => this.bring.getItems(listUuid));
+    const withId = (item: GetItemsResponseEntry) => ({ ...item, itemId: item.name });
+    return { ...list, purchase: list.purchase.map(withId), recently: list.recently.map(withId) };
   }
   async getItemsDetails(listUuid: string) {
-    await this.ensureLoggedIn();
-    return this.bring.getItemsDetails(listUuid);
+    return this.request(() => this.bring.getItemsDetails(listUuid));
   }
   /**
    * The legacy list-mutation endpoint, sent with correct form encoding.
@@ -98,30 +107,35 @@ export class BringClient {
    * exactly what the library used to give them.
    */
   private async legacyListMutation(listUuid: string, fields: Record<string, string>): Promise<string> {
-    await this.ensureLoggedIn();
-    const headers = this.bring['headers'] as Record<string, string>;
-    const body = new URLSearchParams({
-      purchase: '',
-      recently: '',
-      specification: '',
-      remove: '',
-      sender: 'null',
-      ...fields,
-    }).toString();
+    return this.request(async () => {
+      const headers = this.bring['headers'];
+      const body = new URLSearchParams({
+        purchase: '',
+        recently: '',
+        specification: '',
+        remove: '',
+        sender: 'null',
+        ...fields,
+      }).toString();
 
-    const res = await fetch(`https://api.getbring.com/rest/v2/bringlists/${listUuid}`, {
-      method: 'PUT',
-      headers: {
-        ...headers,
-        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-      },
-      body,
+      const res = await fetch(`https://api.getbring.com/rest/v2/bringlists/${listUuid}`, {
+        method: 'PUT',
+        headers: {
+          ...headers,
+          'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        },
+        body,
+      });
+      if (!res.ok) {
+        throw new BringError({
+          status: res.status,
+          error: res.statusText,
+          path: '/v2/bringlists',
+          timestamp: new Date().toISOString(),
+        });
+      }
+      return res.text();
     });
-    const text = await res.text();
-    if (!res.ok) {
-      throw new Error(`Bring! API PUT /v2/bringlists/${listUuid} failed (${res.status}): ${text.slice(0, 300)}`);
-    }
-    return text;
   }
 
   async saveItem(listUuid: string, itemName: string, specification: string | null | undefined) {
@@ -140,9 +154,8 @@ export class BringClient {
    * @param imageData Base64-encoded image data.
    * @returns A promise that resolves when the image has been saved.
    */
-  async saveItemImage(itemUuid: string, imageData: string): Promise<unknown> {
-    await this.ensureLoggedIn();
-    return this.bring.saveItemImage(itemUuid, { imageData });
+  async saveItemImage(itemUuid: string, imageData: string) {
+    return this.request(() => this.bring.saveItemImage(itemUuid, { imageData }));
   }
 
   /**
@@ -150,34 +163,27 @@ export class BringClient {
    * @param itemUuid The UUID of the item.
    * @returns A promise that resolves when the image has been removed.
    */
-  async removeItemImage(itemUuid: string): Promise<unknown> {
-    await this.ensureLoggedIn();
-    return this.bring.removeItemImage(itemUuid);
+  async removeItemImage(itemUuid: string) {
+    return this.request(() => this.bring.removeItemImage(itemUuid));
   }
 
   async getAllUsersFromList(listUuid: string) {
-    await this.ensureLoggedIn();
-    return this.bring.getAllUsersFromList(listUuid);
+    return this.request(() => this.bring.getAllUsersFromList(listUuid));
   }
   async getUserSettings() {
-    await this.ensureLoggedIn();
-    return this.bring.getUserSettings();
+    return this.request(() => this.bring.getUserSettings());
   }
   async loadTranslations(locale?: string) {
-    await this.ensureLoggedIn();
-    return this.bring.loadTranslations(locale || 'en-US');
+    return this.request(() => this.bring.loadTranslations(locale || 'en-US'));
   }
   async loadCatalog(locale: string) {
-    await this.ensureLoggedIn();
-    return this.bring.loadCatalog(locale);
+    return this.request(() => this.bring.loadCatalog(locale));
   }
   async getPendingInvitations() {
-    await this.ensureLoggedIn();
-    return this.bring.getPendingInvitations();
+    return this.request(() => this.bring.getPendingInvitations());
   }
 
   async saveItemBatch(listUuid: string, items: { itemName: string; specification?: string | null }[]) {
-    await this.ensureLoggedIn();
     const results = [];
     for (const item of items) {
       const result = await this.saveItem(listUuid, item.itemName, item.specification || '');
@@ -187,7 +193,6 @@ export class BringClient {
   }
 
   async deleteMultipleItemsFromList(listUuid: string, itemNames: string[]) {
-    await this.ensureLoggedIn();
     const results = [];
     for (const itemName of itemNames) {
       // Assuming itemId is the same as itemName for removal,

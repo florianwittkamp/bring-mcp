@@ -6,6 +6,9 @@ import { loadServer, mockMcpServerConstructor, mockMcpServerInstance, mockServeS
 const expectedToolNames = [
   'loadLists',
   'getItems',
+  'updateItem',
+  'getShoppingHistory',
+  'markMultipleItemsAsPurchased',
   'getItemsDetails',
   'saveItem',
   'saveItemBatch',
@@ -104,7 +107,7 @@ describe('MCP Bring! server integration', () => {
     expect(consoleErrorSpy).toHaveBeenCalledWith(expect.stringContaining('Deprecation warning'));
   });
 
-  it('registers exactly 16 fully described tools', async () => {
+  it('registers exactly 19 fully described tools', async () => {
     await loadServer();
 
     expect(mockMcpServerConstructor).toHaveBeenCalledWith(

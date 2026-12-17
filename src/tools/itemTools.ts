@@ -39,6 +39,84 @@ export function registerItemTools(server: McpServer, bc: BringService) {
     annotations: READ_ONLY_TOOL_ANNOTATIONS,
   });
 
+  registerTool({
+    server,
+    bc,
+    name: 'updateItem',
+    title: 'Change Item Quantity or Specification',
+    description:
+      'Replace the complete specification of a pending item by exact name. Include units and any details to keep. Use an empty string to clear it.',
+    inputSchema: z.object({ ...listUuidParam, ...itemNameParam, specification: z.string() }),
+    outputSchema: saveItemOutputSchema,
+    actionFn: async ({ listUuid, itemName, specification }, bc) => {
+      const { purchase } = await bc.getItems(listUuid);
+      if (!purchase.some((item) => item.name === itemName)) throw new Error('Item is not on the pending list.');
+      await bc.saveItem(listUuid, itemName, specification);
+      return saveItemOutputSchema.parse({ success: true, listUuid, itemName, specification });
+    },
+    failureMessage: 'Failed to update item',
+    annotations: MUTATING_TOOL_ANNOTATIONS,
+  });
+
+  registerTool({
+    server,
+    bc,
+    name: 'getShoppingHistory',
+    title: 'Get Recently Used Items',
+    description:
+      'Return recently used items in Bring! order. This list has no purchase timestamps and is not a full purchase history.',
+    inputSchema: getItemsParams,
+    outputSchema: getItemsOutputSchema.pick({ uuid: true, recently: true }),
+    actionFn: async ({ listUuid }, bc) => {
+      const { uuid, recently } = await bc.getItems(listUuid);
+      return { uuid, recently };
+    },
+    failureMessage: 'Failed to load recent items',
+    annotations: READ_ONLY_TOOL_ANNOTATIONS,
+  });
+
+  registerTool({
+    server,
+    bc,
+    name: 'markMultipleItemsAsPurchased',
+    title: 'Check Off Multiple Items',
+    description:
+      'Move pending items to recently used by exact name. Stops on the first request error. Check the result before retrying.',
+    inputSchema: z.object({ ...listUuidParam, ...itemNamesArrayParam }),
+    outputSchema: z.object({
+      listUuid: z.string(),
+      success: z.boolean(),
+      purchased: z.array(z.string()),
+      missing: z.array(z.string()),
+      failed: z.object({ itemName: z.string(), message: z.string() }).nullable(),
+      unprocessed: z.array(z.string()),
+    }),
+    actionFn: async ({ listUuid, itemNames }, bc) => {
+      const pending = new Set((await bc.getItems(listUuid)).purchase.map((item) => item.name));
+      const names = [...new Set(itemNames)];
+      const missing = names.filter((name) => !pending.has(name));
+      const targets = names.filter((name) => pending.has(name));
+      const purchased: string[] = [];
+      for (const [index, itemName] of targets.entries()) {
+        try {
+          await bc.moveToRecentList(listUuid, itemName);
+          purchased.push(itemName);
+        } catch (error) {
+          return {
+            listUuid,
+            success: false,
+            purchased,
+            missing,
+            failed: { itemName, message: error instanceof Error ? error.message : 'Unknown error' },
+            unprocessed: targets.slice(index + 1),
+          };
+        }
+      }
+      return { listUuid, success: missing.length === 0, purchased, missing, failed: null, unprocessed: [] };
+    },
+    failureMessage: 'Failed to check off items',
+    annotations: MUTATING_TOOL_ANNOTATIONS,
+  });
   const getItemsDetailsParams = z.object({
     ...listUuidParam,
   });

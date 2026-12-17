@@ -27,7 +27,7 @@
     "url": "git+https://github.com/florianwittkamp/bring-mcp.git"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=24"
   },
   "files": [
     "build/**/*",

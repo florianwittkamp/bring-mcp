@@ -24,7 +24,7 @@ project guidelines extracted from the README and the Cursor rules.
 
 - Tools are registered via helper functions in `src/index.ts` and files under
   `src/tools/`.
-- Integration tests expect **exactly 16** tools to be registered. If you add or
+- Integration tests expect **exactly 19** tools to be registered. If you add or
   remove tools, update the `expectedToolNames` array in
   `tests/integration.spec.ts`.
 

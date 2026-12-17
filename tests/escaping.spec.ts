@@ -15,6 +15,7 @@ jest.mock('bring-shopping', () => {
   const token = JSON.stringify({ exp: Date.now() / 1000 + 20000 });
   const base64Url = Buffer.from(token).toString('base64');
   return {
+    BringError: jest.requireActual('bring-shopping').BringError,
     BringApi: jest.fn().mockImplementation(() => ({
       login: mockLogin,
       bearerToken: `a.${base64Url}.a`,

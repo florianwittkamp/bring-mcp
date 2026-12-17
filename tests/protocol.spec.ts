@@ -85,12 +85,32 @@ describe.each(['legacy', 'modern'] as const)('%s MCP protocol', (mode) => {
         version: '2.0.0-test',
       });
       expect(client.getInstructions()).toContain('getDefaultList');
-      expect(tools.tools).toHaveLength(16);
+      expect(tools.tools).toHaveLength(19);
       expect(tools.tools.every((tool) => tool.title && tool.inputSchema && tool.outputSchema)).toBe(true);
       expect(result.isError).not.toBe(true);
       expect(result.structuredContent).toEqual({
         lists: [{ listUuid, name: 'Groceries', theme: 'ch.publisheria.bring.theme.1' }],
       });
+    } finally {
+      await closeConnection(client, serverHandle);
+    }
+  });
+
+  it('serves the new shopping tools through MCP', async () => {
+    const { client, serverHandle } = await connectClient(mode);
+    try {
+      const history = await client.callTool({ name: 'getShoppingHistory', arguments: { listUuid } });
+      expect(history.structuredContent).toEqual({ uuid: listUuid, recently: [] });
+      const update = await client.callTool({
+        name: 'updateItem',
+        arguments: { listUuid, itemName: 'Milk', specification: '2 L' },
+      });
+      expect(update.structuredContent).toMatchObject({ success: true, specification: '2 L' });
+      const checked = await client.callTool({
+        name: 'markMultipleItemsAsPurchased',
+        arguments: { listUuid, itemNames: ['Milk'] },
+      });
+      expect(checked.structuredContent).toMatchObject({ success: true, purchased: ['Milk'] });
     } finally {
       await closeConnection(client, serverHandle);
     }

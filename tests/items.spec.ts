@@ -23,6 +23,65 @@ describe('item tools', () => {
 
   afterEach(() => consoleErrorSpy.mockRestore());
 
+  const listUuid = 'list-1';
+  const recent = [{ name: 'Bread', itemId: 'Bread', specification: '1' }];
+  function setupItems() {
+    mockGetItems.mockResolvedValue({
+      uuid: listUuid,
+      status: 'SHARED',
+      purchase: ['Milk', 'Eggs', 'Rice'].map((name) => ({ name, itemId: name, specification: '' })),
+      recently: recent,
+    });
+  }
+
+  it('updates only pending items and permits clearing a quantity', async () => {
+    setupItems();
+    const update = getTool('updateItem')!.callback;
+    for (const specification of ['2 L', '']) {
+      await update({ listUuid, itemName: 'Milk', specification });
+      expect(mockSaveItem).toHaveBeenLastCalledWith(listUuid, 'Milk', specification);
+    }
+    expect((await update({ listUuid, itemName: 'Bread', specification: '2' })).isError).toBe(true);
+    expect(mockSaveItem).toHaveBeenCalledTimes(2);
+  });
+
+  it('returns only recent items', async () => {
+    setupItems();
+    const tool = getTool('getShoppingHistory')!;
+    expect(tool.annotations.readOnlyHint).toBe(true);
+    expect((await tool.callback({ listUuid })).structuredContent).toEqual({ uuid: listUuid, recently: recent });
+  });
+
+  it('checks off each pending name once', async () => {
+    setupItems();
+    const result = await getTool('markMultipleItemsAsPurchased')!.callback({
+      listUuid,
+      itemNames: ['Milk', 'Eggs', 'Milk'],
+    });
+    expect(result.structuredContent).toMatchObject({ success: true, purchased: ['Milk', 'Eggs'] });
+    expect(mockMoveToRecentList.mock.calls).toEqual([
+      [listUuid, 'Milk'],
+      [listUuid, 'Eggs'],
+    ]);
+  });
+
+  it('reports partial completion without retrying or checking off missing items', async () => {
+    setupItems();
+    mockMoveToRecentList.mockResolvedValueOnce('').mockRejectedValueOnce(new Error('Rate limited'));
+    const result = await getTool('markMultipleItemsAsPurchased')!.callback({
+      listUuid,
+      itemNames: ['Bread', 'Milk', 'Eggs', 'Rice'],
+    });
+    expect(result.structuredContent).toEqual({
+      listUuid,
+      success: false,
+      purchased: ['Milk'],
+      missing: ['Bread'],
+      failed: { itemName: 'Eggs', message: 'Rate limited' },
+      unprocessed: ['Rice'],
+    });
+    expect(mockMoveToRecentList).toHaveBeenCalledTimes(2);
+  });
   it('registers read and mutation tools with complete metadata', () => {
     for (const name of ['getItems', 'getItemsDetails']) {
       expect(getTool(name)).toMatchObject({
