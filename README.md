@@ -1,5 +1,11 @@
 # MCP Server for Bring! Shopping
 
+[![npm version](https://img.shields.io/npm/v/bring-mcp)](https://www.npmjs.com/package/bring-mcp)
+[![Monthly npm downloads](https://img.shields.io/npm/dm/bring-mcp)](https://www.npmjs.com/package/bring-mcp)
+[![Node.js CI](https://github.com/florianwittkamp/bring-mcp/actions/workflows/nodejs-ci.yml/badge.svg?branch=main)](https://github.com/florianwittkamp/bring-mcp/actions/workflows/nodejs-ci.yml)
+[![Required Node.js version](https://img.shields.io/node/v/bring-mcp)](https://nodejs.org/en/download)
+[![License](https://img.shields.io/npm/l/bring-mcp)](https://github.com/florianwittkamp/bring-mcp/blob/main/LICENSE)
+
 ![bring-mcp](./assets/header.jpg)
 
 This project implements a local Model Context Protocol (MCP) server in TypeScript that exposes the functionalities of the Bring! shopping list API. It enables applications like Claude Desktop to interact with your Bring! shopping lists using standardized MCP tools.
@@ -90,6 +96,25 @@ Keep this process running while using the integration. The environment variables
 If ChatGPT cannot discover the server, make sure `tunnel-client run` is still active, rerun the `doctor` command, and verify that the tunnel is associated with the correct ChatGPT workspace. Secure MCP Tunnel is intended for private connections and developer-mode testing; publishing a public ChatGPT plugin requires a stable public HTTPS MCP endpoint.
 
 ---
+
+## 💬 Example prompts
+
+Once Bring! is connected, try these prompts in your MCP client. Replace “Home” with the name of one of your lists.
+
+### Explore your lists
+
+- “Show me my Bring! lists. Which one is my default?”
+- “What’s left to buy on my Home list? Include quantities and notes.”
+- “Is milk on my Home list or in the recently used items?”
+- “Which recently used items are missing from my Home list? Suggest five to restock and wait for my approval.”
+
+### Make changes
+
+These prompts change your live list. For a safe trial, replace “Test” with the name of an existing test list that does not contain milk or apples.
+
+1. “Add 1 liter of milk and 4 apples to my Test list.”
+2. “On my Test list, change the milk quantity to 2 liters and keep any other notes.”
+3. “I bought the milk and apples. Check off both on my Test list and tell me if either one was missing.”
 
 ## 🚀 Features
 
