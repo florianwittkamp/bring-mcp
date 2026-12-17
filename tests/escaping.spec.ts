@@ -14,11 +14,13 @@ const mockLogin = jest.fn();
 jest.mock('bring-shopping', () => {
   const token = JSON.stringify({ exp: Date.now() / 1000 + 20000 });
   const base64Url = Buffer.from(token).toString('base64');
-  return jest.fn().mockImplementation(() => ({
-    login: mockLogin,
-    bearerToken: `a.${base64Url}.a`,
-    headers: { Authorization: 'Bearer test', 'X-BRING-USER-UUID': 'user-uuid' },
-  }));
+  return {
+    BringApi: jest.fn().mockImplementation(() => ({
+      login: mockLogin,
+      bearerToken: `a.${base64Url}.a`,
+      headers: { Authorization: 'Bearer test', 'X-BRING-USER-UUID': 'user-uuid' },
+    })),
+  };
 });
 
 const LIST = '11111111-2222-4333-8444-555555555555';

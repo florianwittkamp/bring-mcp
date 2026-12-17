@@ -9,18 +9,20 @@ const mockBringLoadLists = jest.fn();
 const mockBringOptions: { mail: string; password: string }[] = [];
 
 jest.mock('bring-shopping', () => {
-  return jest.fn().mockImplementation((options: { mail: string; password: string }) => {
-    mockBringOptions.push(options);
-    const token = JSON.stringify({
-      exp: Date.now() / 1000 + 20000,
-    });
-    const base64Url = Buffer.from(token).toString('base64');
-    return {
-      login: mockBringLogin,
-      loadLists: mockBringLoadLists,
-      bearerToken: `a.${base64Url}.a`,
-    };
-  });
+  return {
+    BringApi: jest.fn().mockImplementation((options: { mail: string; password: string }) => {
+      mockBringOptions.push(options);
+      const token = JSON.stringify({
+        exp: Date.now() / 1000 + 20000,
+      });
+      const base64Url = Buffer.from(token).toString('base64');
+      return {
+        login: mockBringLogin,
+        loadLists: mockBringLoadLists,
+        bearerToken: `a.${base64Url}.a`,
+      };
+    }),
+  };
 });
 
 describe('BringClient Automatic Login', () => {

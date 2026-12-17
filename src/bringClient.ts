@@ -1,7 +1,7 @@
-import Bring from 'bring-shopping';
+import { BringApi } from 'bring-shopping';
 
 export class BringClient {
-  private bring: Bring;
+  private bring: BringApi;
   private isLoggedIn = false;
   private tokenExpiresAt: Date | undefined;
 
@@ -12,7 +12,7 @@ export class BringClient {
     if (!email || !password) {
       throw new Error('Missing BRING_EMAIL or BRING_PASSWORD environment variables.');
     }
-    this.bring = new Bring({ mail: email, password });
+    this.bring = new BringApi({ mail: email, password });
   }
 
   private async _login() {

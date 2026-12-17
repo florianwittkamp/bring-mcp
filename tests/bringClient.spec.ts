@@ -14,17 +14,19 @@ jest.mock('bring-shopping', () => {
     exp: Date.now() / 1000 + 20000,
   });
   const base64Url = Buffer.from(token).toString('base64');
-  return jest.fn().mockImplementation(() => ({
-    login: mockLogin,
-    getItems: mockGetItems,
-    saveItem: mockSaveItem,
-    removeItem: mockRemoveItem,
-    loadTranslations: mockLoadTranslations,
-    loadCatalog: mockLoadCatalog,
-    saveItemImage: mockSaveItemImage,
-    removeItemImage: mockRemoveItemImage,
-    bearerToken: `a.${base64Url}.a`,
-  }));
+  return {
+    BringApi: jest.fn().mockImplementation(() => ({
+      login: mockLogin,
+      getItems: mockGetItems,
+      saveItem: mockSaveItem,
+      removeItem: mockRemoveItem,
+      loadTranslations: mockLoadTranslations,
+      loadCatalog: mockLoadCatalog,
+      saveItemImage: mockSaveItemImage,
+      removeItemImage: mockRemoveItemImage,
+      bearerToken: `a.${base64Url}.a`,
+    })),
+  };
 });
 
 let sentBodies: string[] = [];
