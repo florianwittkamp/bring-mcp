@@ -1,28 +1,25 @@
-import { BringApi, BringError, type GetItemsResponseEntry } from 'bring-shopping';
+import { BringApi, type GetItemsResponseEntry } from 'bring-shopping';
 
-function statusOf(error: unknown) {
-  return error instanceof BringError ? error.status : undefined;
-}
+import { checkCancellation } from './cancellation.js';
+import { z } from 'zod';
+import { runBatch } from './batch.js';
+import {
+  retryDelay,
+  REQUEST_TIMEOUT_MS,
+  bounded,
+  explainError,
+  statusOf,
+  writeBring,
+  readBring,
+} from './bringRequest.js';
 
-function explainError(error: unknown) {
-  const status = statusOf(error);
-  if (status === undefined) return error;
-  if (status === 200) return new Error('Bring! returned an application error. Check your account and request.');
-  const messages: Record<number, string> = {
-    401: 'Authentication failed. Check your Bring! credentials.',
-    403: 'Access denied. Check list permissions.',
-    404: 'List or item not found.',
-    429: 'Too many requests. Wait before retrying.',
-  };
-  const message =
-    messages[status] ?? (status >= 500 ? 'Bring! is temporarily unavailable.' : 'Bring! rejected the request.');
-  return new Error(`Bring! request failed (${status}): ${message}`, { cause: error });
-}
+const imageResponse = z.object({ imageUrl: z.string().optional() });
 
 export class BringClient {
-  private readonly bring: BringApi;
-  private isLoggedIn = false;
-  private tokenExpiresAt: Date | undefined;
+  private bring: BringApi;
+  private readonly createApi: () => BringApi;
+  private refreshAt = 0;
+  private loginPending?: Promise<void>;
 
   constructor(
     email = process.env.BRING_EMAIL ?? process.env.MAIL,
@@ -31,111 +28,112 @@ export class BringClient {
     if (!email || !password) {
       throw new Error('Missing BRING_EMAIL or BRING_PASSWORD environment variables.');
     }
-    this.bring = new BringApi({ mail: email, password });
+
+    this.createApi = () => new BringApi({ mail: email, password });
+    this.bring = this.createApi();
   }
 
-  private async _login() {
+  private async login(api: BringApi) {
+    await bounded(api.login());
+    // SDK 2.1 exposes neither the expiry nor the headers via public accessors.
+    const token = api['bearerToken'];
+    const payload = token?.split('.')[1];
+    if (!payload) throw new Error('Missing Bring! access token.');
+    let exp: number;
     try {
-      await this.bring.login();
-      this.isLoggedIn = true;
-      const bearerToken = this.bring['bearerToken'];
-      if (!bearerToken) throw new Error('Missing Bring! access token.');
-      const payload: unknown = JSON.parse(Buffer.from(bearerToken.split('.')[1], 'base64url').toString());
-      if (
-        !payload ||
-        typeof payload !== 'object' ||
-        !('exp' in payload) ||
-        typeof payload.exp !== 'number' ||
-        !Number.isFinite(payload.exp)
-      ) {
-        throw new Error('Invalid Bring! token expiration.');
-      }
-      this.tokenExpiresAt = new Date((payload.exp - 10000) * 1000);
-    } catch (error) {
-      this.isLoggedIn = false; // Ensure isLoggedIn is false if login fails
-      throw error;
+      exp = z.object({ exp: z.number() }).parse(JSON.parse(Buffer.from(payload, 'base64url').toString())).exp;
+    } catch {
+      throw new Error('Invalid Bring! token expiration.');
     }
+    const now = Date.now();
+    const remaining = exp * 1000 - now;
+    if (remaining <= 0) throw new Error('Bring! returned an expired token.');
+    this.refreshAt = exp * 1000 - Math.min(60_000, remaining / 2);
+    this.bring = api;
   }
 
-  private async ensureLoggedIn() {
-    if (!this.isLoggedIn || !this.tokenExpiresAt || Date.now() > this.tokenExpiresAt.getTime()) {
-      await this._login();
-    }
+  private ensureLoggedIn(rejected?: BringApi): Promise<void> {
+    if (this.loginPending) return this.loginPending;
+    if (this.bring !== rejected && Date.now() < this.refreshAt) return Promise.resolve();
+    // Discard a failed or timed-out login so a late SDK response cannot replace a newer session.
+    const candidate = this.refreshAt === 0 ? this.bring : this.createApi();
+    this.refreshAt = 0;
+    this.loginPending = this.login(candidate)
+      .catch((error) => {
+        this.bring = this.createApi();
+        throw error;
+      })
+      .finally(() => {
+        this.loginPending = undefined;
+      });
+    return this.loginPending;
   }
 
-  private async request<T>(operation: () => Promise<T>): Promise<T> {
+  private async request<T>(operation: () => Promise<T>, mode: 'read' | 'write' = 'read'): Promise<T> {
     try {
+      checkCancellation();
       await this.ensureLoggedIn();
+      const session = this.bring;
+      const attempt = () => {
+        checkCancellation();
+        return mode === 'read' ? bounded(operation()) : operation();
+      };
       try {
-        return await operation();
+        return await attempt();
       } catch (error) {
-        if (statusOf(error) !== 401) throw error;
-        await this._login();
-        return await operation();
+        checkCancellation();
+        const status = statusOf(error);
+        if (status === 401) {
+          await this.ensureLoggedIn(session);
+        } else if (mode === 'read' && status !== undefined && [429, 502, 503, 504].includes(status)) {
+          const delay = retryDelay(error, status === 429 ? 2000 : 500);
+          if (delay > REQUEST_TIMEOUT_MS) throw error;
+          await new Promise((resolve) => setTimeout(resolve, delay));
+          checkCancellation();
+          await this.ensureLoggedIn();
+        } else {
+          throw error;
+        }
+        return await attempt();
       }
     } catch (error) {
       throw explainError(error);
     }
   }
 
+  private read<K extends keyof BringApi>(path: () => string, authenticated = true) {
+    type Result = BringApi[K] extends (...args: never[]) => Promise<infer T> ? T : never;
+    return this.request(() => readBring<Result>(path(), authenticated ? this.bring['headers'] : undefined));
+  }
+
   async loadLists() {
-    return this.request(() => this.bring.loadLists());
+    return this.read<'loadLists'>(() => `bringusers/${this.bring['uuid']}/lists`);
   }
   async getItems(listUuid: string) {
-    const list = await this.request(() => this.bring.getItems(listUuid));
+    const list = await this.read<'getItems'>(() => `bringlists/${encodeURIComponent(listUuid)}`);
+    if (typeof list?.uuid !== 'string' || list.uuid.toLowerCase() !== listUuid.toLowerCase())
+      throw new Error('Bring! returned a different or missing list UUID.');
     const withId = (item: GetItemsResponseEntry) => ({ ...item, itemId: item.name });
     return { ...list, purchase: list.purchase.map(withId), recently: list.recently.map(withId) };
   }
   async getItemsDetails(listUuid: string) {
-    return this.request(() => this.bring.getItemsDetails(listUuid));
+    return this.read<'getItemsDetails'>(() => `bringlists/${encodeURIComponent(listUuid)}/details`);
   }
-  /**
-   * The legacy list-mutation endpoint, sent with correct form encoding.
-   *
-   * `bring-shopping` builds this body by string concatenation with no escaping
-   * (`&purchase=${itemName}&recently=&specification=${specification}&...`), so
-   * any `&`, `+` or `%` in a name corrupts the request - silently, because it
-   * also never checks the response status:
-   *
-   *   "Fish & Chips"  -> stored as "Fish"          (truncated at the &)
-   *   "Salt + Pepper" -> stored as "Salt   Pepper" (+ decoded as a space)
-   *   "50% Cream"     -> never arrives at all      (invalid escape sequence)
-   *
-   * Going through URLSearchParams fixes both problems at once: values are
-   * escaped, and a non-2xx now throws instead of being returned as an ordinary
-   * string. Returns the raw body (empty on the usual 204) so callers see
-   * exactly what the library used to give them.
-   */
-  private async legacyListMutation(listUuid: string, fields: Record<string, string>): Promise<string> {
-    return this.request(async () => {
-      const headers = this.bring['headers'];
-      const body = new URLSearchParams({
-        purchase: '',
-        recently: '',
-        specification: '',
-        remove: '',
-        sender: 'null',
-        ...fields,
-      }).toString();
 
-      const res = await fetch(`https://api.getbring.com/rest/v2/bringlists/${listUuid}`, {
-        method: 'PUT',
-        headers: {
-          ...headers,
-          'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-        },
-        body,
-      });
-      if (!res.ok) {
-        throw new BringError({
-          status: res.status,
-          error: res.statusText,
-          path: '/v2/bringlists',
-          timestamp: new Date().toISOString(),
-        });
-      }
-      return res.text();
-    });
+  // The SDK concatenates unescaped form fields and ignores failed HTTP statuses.
+  private legacyListMutation(listUuid: string, fields: Record<string, string>) {
+    return this.request(
+      () =>
+        writeBring('bringlists/' + encodeURIComponent(listUuid), this.bring['headers'], {
+          purchase: '',
+          recently: '',
+          specification: '',
+          remove: '',
+          sender: 'null',
+          ...fields,
+        }),
+      'write',
+    );
   }
 
   async saveItem(listUuid: string, itemName: string, specification: string | null | undefined) {
@@ -148,59 +146,54 @@ export class BringClient {
     return this.legacyListMutation(listUuid, { recently: itemId });
   }
 
-  /**
-   * Saves an image for an item on a shopping list.
-   * @param itemUuid The UUID of the item.
-   * @param imageData Base64-encoded image data.
-   * @returns A promise that resolves when the image has been saved.
-   */
-  async saveItemImage(itemUuid: string, imageData: string) {
-    return this.request(() => this.bring.saveItemImage(itemUuid, { imageData }));
+  private imagePath(itemUuid: string) {
+    return 'bringlistitemdetails/' + z.uuid().parse(itemUuid) + '/image';
   }
 
-  /**
-   * Removes an image from an item on a shopping list.
-   * @param itemUuid The UUID of the item.
-   * @returns A promise that resolves when the image has been removed.
-   */
+  async saveItemImage(itemUuid: string, imageData: string) {
+    const path = this.imagePath(itemUuid);
+    const text = await this.request(() => writeBring(path, this.bring['headers'], { imageData }), 'write');
+    if (!text.trim()) return {};
+    const data: unknown = JSON.parse(text);
+    if (data && typeof data === 'object' && 'error' in data) throw new Error('Bring! rejected the image.');
+    return imageResponse.parse(data);
+  }
+
   async removeItemImage(itemUuid: string) {
-    return this.request(() => this.bring.removeItemImage(itemUuid));
+    const path = this.imagePath(itemUuid);
+    return this.request(() => writeBring(path, this.bring['headers']), 'write');
   }
 
   async getAllUsersFromList(listUuid: string) {
-    return this.request(() => this.bring.getAllUsersFromList(listUuid));
+    return this.read<'getAllUsersFromList'>(() => `bringlists/${encodeURIComponent(listUuid)}/users`);
   }
   async getUserSettings() {
-    return this.request(() => this.bring.getUserSettings());
+    return this.read<'getUserSettings'>(() => `bringusersettings/${this.bring['uuid']}`);
   }
   async loadTranslations(locale?: string) {
-    return this.request(() => this.bring.loadTranslations(locale || 'en-US'));
+    return this.read<'loadTranslations'>(() => `articles.${encodeURIComponent(locale || 'en-US')}.json`, false);
   }
   async loadCatalog(locale: string) {
-    return this.request(() => this.bring.loadCatalog(locale));
+    return this.read<'loadCatalog'>(() => `catalog.${encodeURIComponent(locale)}.json`, false);
   }
   async getPendingInvitations() {
-    return this.request(() => this.bring.getPendingInvitations());
+    return this.read<'getPendingInvitations'>(() => `bringusers/${this.bring['uuid']}/invitations?status=pending`);
   }
 
   async saveItemBatch(listUuid: string, items: { itemName: string; specification?: string | null }[]) {
-    const results = [];
-    for (const item of items) {
-      const result = await this.saveItem(listUuid, item.itemName, item.specification || '');
-      results.push(result);
-    }
-    return results;
+    return runBatch(
+      items,
+      (item) => item.itemName,
+      (item) => this.saveItem(listUuid, item.itemName, item.specification),
+    );
   }
 
   async deleteMultipleItemsFromList(listUuid: string, itemNames: string[]) {
-    const results = [];
-    for (const itemName of itemNames) {
-      // Assuming itemId is the same as itemName for removal,
-      // consistent with how getItems structures it and how removeItem is likely used.
-      const result = await this.removeItem(listUuid, itemName);
-      results.push(result);
-    }
-    return results;
+    return runBatch(
+      itemNames,
+      (name) => name,
+      (name) => this.removeItem(listUuid, name),
+    );
   }
 }
 

@@ -20,30 +20,30 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function normalizeSettings(value: unknown): Setting[] {
-  if (!Array.isArray(value)) return [];
+  if (!Array.isArray(value)) throw new Error('Invalid Bring! settings response.');
   return value.flatMap((entry) => {
+    if (!isRecord(entry) || typeof entry.key !== 'string') throw new Error('Invalid Bring! setting.');
     const parsed = settingSchema.safeParse(entry);
+    if (!parsed.success && entry.key === 'defaultListUUID') throw new Error('Invalid Bring! default list setting.');
     return parsed.success ? [parsed.data] : [];
   });
 }
 
 export function normalizeUserSettings(value: unknown): z.infer<typeof getUserSettingsOutputSchema> {
-  const source = isRecord(value) ? value : {};
-  const rawListSettings = source.userlistsettings ?? source.userListSettings;
-  const listSettings = Array.isArray(rawListSettings)
-    ? rawListSettings.flatMap((entry) => {
-        if (!isRecord(entry) || typeof entry.listUuid !== 'string') return [];
-        return [
-          {
-            listUuid: entry.listUuid,
-            settings: normalizeSettings(entry.usersettings ?? entry.userSettings ?? entry.settings),
-          },
-        ];
-      })
-    : [];
+  if (!isRecord(value)) throw new Error('Invalid Bring! settings response.');
+  const globalSettings = value.usersettings ?? value.userSettings ?? value.settings;
+  const rawListSettings = value.userlistsettings ?? value.userListSettings ?? [];
+  if (!Array.isArray(rawListSettings)) throw new Error('Invalid Bring! list settings.');
+  const listSettings = rawListSettings.map((entry) => {
+    if (!isRecord(entry) || typeof entry.listUuid !== 'string') throw new Error('Invalid Bring! list settings.');
+    return {
+      listUuid: entry.listUuid,
+      settings: normalizeSettings(entry.usersettings ?? entry.userSettings ?? entry.settings),
+    };
+  });
 
   return getUserSettingsOutputSchema.parse({
-    settings: normalizeSettings(source.usersettings ?? source.userSettings ?? source.settings),
+    settings: normalizeSettings(globalSettings),
     listSettings,
   });
 }
@@ -106,16 +106,16 @@ export function registerUserTools(server: McpServer, bc: BringService) {
         ...settings.settings,
         ...settings.listSettings.flatMap((entry) => entry.settings),
       ].find((setting) => setting.key === 'defaultListUUID');
-      if (defaultListSetting) {
+      const listsResponse = loadListsOutputSchema.parse(await bc.loadLists());
+      const lists = listsResponse.lists;
+      if (defaultListSetting && lists.some((list) => list.listUuid === defaultListSetting.value)) {
         return getDefaultListOutputSchema.parse({
           listUuid: defaultListSetting.value,
           source: 'configured',
         });
       }
 
-      const listsResponse = loadListsOutputSchema.parse(await bc.loadLists());
-      const lists = listsResponse.lists;
-      if (Array.isArray(lists) && lists.length === 1 && lists[0]?.listUuid) {
+      if (!defaultListSetting && lists.length === 1 && lists[0]?.listUuid) {
         return getDefaultListOutputSchema.parse({
           listUuid: lists[0].listUuid,
           source: 'only-list',
@@ -125,7 +125,9 @@ export function registerUserTools(server: McpServer, bc: BringService) {
       return getDefaultListOutputSchema.parse({
         listUuid: null,
         source: 'not-configured',
-        message: 'No default list is configured. Set one in the Bring app, or call loadLists to choose.',
+        message: defaultListSetting
+          ? 'The configured list is unavailable. Call loadLists and ask which list to use.'
+          : 'No default list is configured. Set one in the Bring app, or call loadLists to choose.',
       });
     },
     failureMessage: 'Failed to get default list UUID',

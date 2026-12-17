@@ -29,7 +29,7 @@ function createFakeBringService(): BringService {
       },
     ]),
     saveItem: jest.fn().mockResolvedValue(''),
-    saveItemBatch: jest.fn().mockResolvedValue([]),
+    saveItemBatch: jest.fn().mockResolvedValue({ completed: [], failed: null, unprocessed: [] }),
     removeItem: jest.fn().mockResolvedValue(''),
     moveToRecentList: jest.fn().mockResolvedValue(''),
     saveItemImage: jest.fn().mockResolvedValue({ imageUrl: 'https://example.test/item.jpg' }),
@@ -45,7 +45,7 @@ function createFakeBringService(): BringService {
       catalog: { sections: [] },
     }),
     getPendingInvitations: jest.fn().mockResolvedValue({ invitations: [] }),
-    deleteMultipleItemsFromList: jest.fn().mockResolvedValue([]),
+    deleteMultipleItemsFromList: jest.fn().mockResolvedValue({ completed: [], failed: null, unprocessed: [] }),
   } as BringService;
 }
 
@@ -73,6 +73,70 @@ async function closeConnection(client: Client, serverHandle: StdioServerHandle):
 }
 
 describe.each(['legacy', 'modern'] as const)('%s MCP protocol', (mode) => {
+  it('skips cancelled queued writes and continues with the next request', async () => {
+    const service = createFakeBringService();
+    let release!: () => void;
+    const blocked = new Promise<string>((resolve) => {
+      release = () => resolve('');
+    });
+    jest.mocked(service.saveItem).mockReturnValueOnce(blocked);
+    const { client, serverHandle } = await connectClient(mode, service);
+    const save = (itemName: string, signal?: AbortSignal) =>
+      client.callTool({ name: 'saveItem', arguments: { listUuid, itemName } }, { signal });
+    try {
+      const first = save('A');
+      const controller = new AbortController();
+      const second = save('B', controller.signal).catch((e: unknown) => e);
+      await client.listTools();
+      expect(service.saveItem).toHaveBeenCalledTimes(1);
+      controller.abort();
+      await client.listTools();
+      release();
+      await first;
+      await second;
+      await save('C');
+      expect(jest.mocked(service.saveItem).mock.calls.map((call) => call[1])).toEqual(['A', 'C']);
+    } finally {
+      release();
+      await closeConnection(client, serverHandle);
+    }
+  });
+
+  it('stops a batch when cancelled during the first item', async () => {
+    const service = createFakeBringService();
+    jest.mocked(service.getItems).mockResolvedValue({
+      uuid: listUuid,
+      status: 'SHARED',
+      purchase: ['A', 'B'].map((name) => ({ name, itemId: name, specification: '' })),
+      recently: [],
+    });
+    let release!: () => void;
+    const blocked = new Promise<string>((resolve) => {
+      release = () => resolve('');
+    });
+    jest.mocked(service.moveToRecentList).mockReturnValueOnce(blocked);
+    const { client, serverHandle } = await connectClient(mode, service);
+    const controller = new AbortController();
+    try {
+      const pending = client
+        .callTool(
+          { name: 'markMultipleItemsAsPurchased', arguments: { listUuid, itemNames: ['A', 'B'] } },
+          { signal: controller.signal },
+        )
+        .catch((e: unknown) => e);
+      await client.listTools();
+      expect(service.moveToRecentList).toHaveBeenCalledTimes(1);
+      controller.abort();
+      await client.listTools();
+      release();
+      await pending;
+      await client.callTool({ name: 'saveItem', arguments: { listUuid, itemName: 'C' } });
+      expect(service.moveToRecentList).toHaveBeenCalledTimes(1);
+    } finally {
+      release();
+      await closeConnection(client, serverHandle);
+    }
+  });
   it('negotiates, discovers all tools, and calls an object-output tool', async () => {
     const { client, serverHandle } = await connectClient(mode);
     try {
@@ -111,6 +175,31 @@ describe.each(['legacy', 'modern'] as const)('%s MCP protocol', (mode) => {
         arguments: { listUuid, itemNames: ['Milk'] },
       });
       expect(checked.structuredContent).toMatchObject({ success: true, purchased: ['Milk'] });
+    } finally {
+      await closeConnection(client, serverHandle);
+    }
+  });
+
+  it('keeps partial batch results in the MCP response', async () => {
+    const service = createFakeBringService();
+    const failed = { itemName: 'B', message: 'Rejected' };
+    jest
+      .mocked(service.deleteMultipleItemsFromList)
+      .mockResolvedValueOnce({ completed: ['A'], failed, unprocessed: ['C'] });
+    const { client, serverHandle } = await connectClient(mode, service);
+    try {
+      const result = await client.callTool({
+        name: 'deleteMultipleItemsFromList',
+        arguments: { listUuid, itemNames: ['A', 'B', 'C'] },
+      });
+      expect(result.structuredContent).toEqual({
+        listUuid,
+        success: false,
+        itemNames: ['A'],
+        count: 1,
+        failed,
+        unprocessed: ['C'],
+      });
     } finally {
       await closeConnection(client, serverHandle);
     }

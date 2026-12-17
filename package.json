@@ -1,13 +1,13 @@
 {
   "name": "bring-mcp",
-  "version": "0.9.2-beta",
+  "version": "1.2.0",
   "main": "build/src/index.js",
   "types": "build/src/index.d.ts",
   "scripts": {
     "test": "npm run format && eslint . --ext .ts --fix && NODE_OPTIONS=--experimental-vm-modules jest",
     "lint:ci": "prettier --check . && eslint . --ext .ts",
     "test:ci": "npm run lint:ci && NODE_OPTIONS=--experimental-vm-modules jest --coverage",
-    "build": "tsc",
+    "build": "tsc --noEmit && tsc -p tsconfig.build.json",
     "test:unit": "NODE_OPTIONS=--experimental-vm-modules jest",
     "clean": "rm -rf node_modules package-lock.json build",
     "rebuild": "npm run clean && npm install && npm run build",
@@ -30,7 +30,7 @@
     "node": ">=24"
   },
   "files": [
-    "build/**/*",
+    "build/src/**/*",
     "README.md",
     "LICENSE"
   ],

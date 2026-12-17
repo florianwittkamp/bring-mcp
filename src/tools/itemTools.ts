@@ -1,3 +1,4 @@
+import { runBatch } from '../batch.js';
 import { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { BringService } from '../bringClient.js';
@@ -5,6 +6,7 @@ import { registerTool } from '../registerTool.js';
 import {
   listUuidParam,
   itemIdParam,
+  imageItemIdParam,
   itemNameParam,
   itemSpecificationParam,
   itemImageDataParam,
@@ -14,6 +16,7 @@ import {
 import { MUTATING_TOOL_ANNOTATIONS, READ_ONLY_TOOL_ANNOTATIONS } from '../toolAnnotations.js';
 import {
   deleteMultipleItemsOutputSchema,
+  batchOutcome,
   getItemsDetailsOutputSchema,
   getItemsOutputSchema,
   imageMutationOutputSchema,
@@ -85,34 +88,21 @@ export function registerItemTools(server: McpServer, bc: BringService) {
     inputSchema: z.object({ ...listUuidParam, ...itemNamesArrayParam }),
     outputSchema: z.object({
       listUuid: z.string(),
-      success: z.boolean(),
+      ...batchOutcome,
       purchased: z.array(z.string()),
       missing: z.array(z.string()),
-      failed: z.object({ itemName: z.string(), message: z.string() }).nullable(),
-      unprocessed: z.array(z.string()),
     }),
     actionFn: async ({ listUuid, itemNames }, bc) => {
       const pending = new Set((await bc.getItems(listUuid)).purchase.map((item) => item.name));
       const names = [...new Set(itemNames)];
       const missing = names.filter((name) => !pending.has(name));
       const targets = names.filter((name) => pending.has(name));
-      const purchased: string[] = [];
-      for (const [index, itemName] of targets.entries()) {
-        try {
-          await bc.moveToRecentList(listUuid, itemName);
-          purchased.push(itemName);
-        } catch (error) {
-          return {
-            listUuid,
-            success: false,
-            purchased,
-            missing,
-            failed: { itemName, message: error instanceof Error ? error.message : 'Unknown error' },
-            unprocessed: targets.slice(index + 1),
-          };
-        }
-      }
-      return { listUuid, success: missing.length === 0, purchased, missing, failed: null, unprocessed: [] };
+      const { completed, failed, unprocessed } = await runBatch(
+        targets,
+        (name) => name,
+        (name) => bc.moveToRecentList(listUuid, name),
+      );
+      return { listUuid, success: !failed && missing.length === 0, purchased: completed, missing, failed, unprocessed };
     },
     failureMessage: 'Failed to check off items',
     annotations: MUTATING_TOOL_ANNOTATIONS,
@@ -161,16 +151,18 @@ export function registerItemTools(server: McpServer, bc: BringService) {
     name: 'saveItemBatch',
     title: 'Add or Update Multiple Shopping Items',
     description:
-      'Save multiple items to a shopping list. For each item, you can provide an "itemName" and an optional "specification" for details like quantity or type (input e.g., [{ "itemName": "Eggs", "specification": "dozen" },{ "itemName":"Apples", "specification": "10" }]).',
+      'Save multiple items. Check success, failed and unprocessed before retrying. For each item, you can provide an "itemName" and an optional "specification" for details like quantity or type (input e.g., [{ "itemName": "Eggs", "specification": "dozen" },{ "itemName":"Apples", "specification": "10" }]).',
     inputSchema: z.object(saveItemBatchParams),
     outputSchema: saveItemBatchOutputSchema,
     actionFn: async (args, bc) => {
-      await bc.saveItemBatch(args.listUuid, args.items);
+      const { completed, failed, unprocessed } = await bc.saveItemBatch(args.listUuid, args.items);
       return saveItemBatchOutputSchema.parse({
-        success: true,
+        success: !failed,
+        failed,
+        unprocessed,
         listUuid: args.listUuid,
-        count: args.items.length,
-        items: args.items.map((item) => ({
+        count: completed.length,
+        items: completed.map((item) => ({
           itemName: item.itemName,
           specification: item.specification ?? null,
         })),
@@ -221,7 +213,7 @@ export function registerItemTools(server: McpServer, bc: BringService) {
   });
 
   const saveItemImageParams = z.object({
-    ...itemIdParam,
+    ...imageItemIdParam,
     ...itemImageDataParam,
   });
   registerTool({
@@ -245,7 +237,7 @@ export function registerItemTools(server: McpServer, bc: BringService) {
   });
 
   const removeItemImageParams = z.object({
-    ...itemIdParam,
+    ...imageItemIdParam,
   });
   registerTool({
     server,
@@ -272,16 +264,18 @@ export function registerItemTools(server: McpServer, bc: BringService) {
     bc,
     name: 'deleteMultipleItemsFromList',
     title: 'Delete Multiple Shopping Items',
-    description: 'Delete multiple items from a specific shopping list by their names.',
+    description: 'Delete multiple items by name. Check success, failed and unprocessed before retrying.',
     inputSchema: deleteMultipleItemsParams,
     outputSchema: deleteMultipleItemsOutputSchema,
     actionFn: async (args, bc) => {
-      await bc.deleteMultipleItemsFromList(args.listUuid, args.itemNames);
+      const { completed, failed, unprocessed } = await bc.deleteMultipleItemsFromList(args.listUuid, args.itemNames);
       return deleteMultipleItemsOutputSchema.parse({
-        success: true,
+        success: !failed,
+        failed,
+        unprocessed,
         listUuid: args.listUuid,
-        count: args.itemNames.length,
-        itemNames: args.itemNames,
+        count: completed.length,
+        itemNames: completed,
       });
     },
     failureMessage: 'Failed to delete multiple items',

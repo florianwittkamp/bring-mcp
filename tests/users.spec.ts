@@ -122,12 +122,37 @@ describe('user tools', () => {
       usersettings: [{ key: 'defaultListUUID', value: 'configured-list' }],
     });
 
+    mockLoadLists.mockResolvedValue({ lists: [{ listUuid: 'configured-list', name: 'Home' }] });
     const result = await getTool('getDefaultList')!.callback({});
 
     expect(result.structuredContent).toEqual({ listUuid: 'configured-list', source: 'configured' });
-    expect(mockLoadLists).not.toHaveBeenCalled();
+    expect(mockLoadLists).toHaveBeenCalledTimes(1);
   });
 
+  it('does not silently redirect a stale default to another list', async () => {
+    mockGetUserSettings.mockResolvedValue({ userSettings: [{ key: 'defaultListUUID', value: 'gone' }] });
+    mockLoadLists.mockResolvedValue({ lists: [{ listUuid: 'other', name: 'Work' }] });
+    expect((await getTool('getDefaultList')!.callback({})).structuredContent).toMatchObject({
+      source: 'not-configured',
+      listUuid: null,
+    });
+  });
+
+  it.each([
+    { message: 'Unavailable' },
+    {
+      userSettings: [],
+      userlistsettings: [{ listUuid: 'bad', usersettings: [{ key: 'defaultListUUID', value: null }] }],
+    },
+    { userSettings: 'invalid' },
+    { userSettings: [{ key: 'defaultListUUID', value: null }] },
+  ])('never infers a default list from malformed settings %j', async (settings) => {
+    mockGetUserSettings.mockResolvedValue(settings);
+    mockLoadLists.mockResolvedValue({ lists: [{ listUuid: 'other', name: 'Work' }] });
+    const result = await getTool('getDefaultList')!.callback({});
+    expect(result.isError).toBe(true);
+    expect(mockLoadLists).not.toHaveBeenCalled();
+  });
   it('uses the sole list if no default is configured', async () => {
     mockGetUserSettings.mockResolvedValue({ userSettings: [] });
     mockLoadLists.mockResolvedValue({

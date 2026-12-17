@@ -1,10 +1,12 @@
 import {
   McpServer,
   type CallToolResult,
+  type ServerContext,
   type TextContent,
   type ToolAnnotations,
   type ToolCallback,
 } from '@modelcontextprotocol/server';
+import { requestSignal, checkCancellation } from './cancellation.js';
 import { z } from 'zod';
 import type { BringService } from './bringClient.js';
 
@@ -29,6 +31,26 @@ function textContent(text: string): TextContent[] {
   return [{ type: 'text', text }];
 }
 
+// Keep read-check-write sequences together for concurrent calls on the same client.
+// Other devices can still edit the list independently.
+const writes = new WeakMap<BringService, Map<string, Promise<void>>>();
+async function inOrder<T>(client: BringService, key: string, action: () => Promise<T>): Promise<T> {
+  const pending = writes.get(client) ?? new Map<string, Promise<void>>();
+  writes.set(client, pending);
+  const previous = pending.get(key) ?? Promise.resolve();
+  const result = previous.then(action);
+  const tail = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  pending.set(key, tail);
+  try {
+    return await result;
+  } finally {
+    if (pending.get(key) === tail) pending.delete(key);
+  }
+}
+
 export function registerTool<TInput extends ToolInputSchema, TOutput extends ToolOutputSchema>(
   options: RegisterToolOptions<TInput, TOutput>,
 ): void {
@@ -46,9 +68,17 @@ export function registerTool<TInput extends ToolInputSchema, TOutput extends Too
     formatText,
   } = options;
 
-  const callback = async (args: z.output<TInput>): Promise<CallToolResult> => {
+  const callback = async (args: z.output<TInput>, ctx?: ServerContext): Promise<CallToolResult> => {
     try {
-      const result = await actionFn(args, bc);
+      const action = () =>
+        requestSignal.run(ctx?.mcpReq.signal, () => {
+          checkCancellation();
+          return actionFn(args, bc);
+        });
+      const result =
+        !annotations.readOnlyHint && typeof args.listUuid === 'string'
+          ? await inOrder(bc, args.listUuid, action)
+          : await action();
       const serialized = formatText ? formatText(result) : JSON.stringify(result, null, 2);
       return {
         content: textContent(serialized ?? 'null'),
@@ -56,7 +86,7 @@ export function registerTool<TInput extends ToolInputSchema, TOutput extends Too
       };
     } catch (error: unknown) {
       const errorMessage = error instanceof Error ? error.message : String(error);
-      console.error(`${failureMessage}:`, error);
+      if (!ctx?.mcpReq.signal.aborted) console.error(`${failureMessage}:`, error);
       return {
         content: textContent(`${failureMessage}: ${errorMessage}`),
         isError: true,

@@ -13,7 +13,7 @@ export const loadListsOutputSchema = z.object({
 export const shoppingItemSchema = z.object({
   name: z.string(),
   specification: z.string().nullable(),
-  itemId: z.string().describe('Identifier accepted by item mutation tools.'),
+  itemId: z.string().describe('Article name for list changes. Image tools require the uuid from getItemsDetails.'),
 });
 
 export const getItemsOutputSchema = z.object({
@@ -24,7 +24,7 @@ export const getItemsOutputSchema = z.object({
 });
 
 export const itemDetailsSchema = z.object({
-  uuid: z.string(),
+  uuid: z.string().describe('UUID to pass as itemId to image tools.'),
   itemId: z.string(),
   listUuid: z.string(),
   userIconItemId: z.string(),
@@ -42,8 +42,13 @@ export const saveItemOutputSchema = z.object({
   specification: z.string().nullable(),
 });
 
+export const batchOutcome = {
+  success: z.boolean(),
+  failed: z.object({ itemName: z.string(), message: z.string() }).nullable(),
+  unprocessed: z.array(z.string()),
+};
 export const saveItemBatchOutputSchema = z.object({
-  success: z.literal(true),
+  ...batchOutcome,
   listUuid: z.string(),
   count: z.number().int().nonnegative(),
   items: z.array(
@@ -67,7 +72,7 @@ export const imageMutationOutputSchema = z.object({
 });
 
 export const deleteMultipleItemsOutputSchema = z.object({
-  success: z.literal(true),
+  ...batchOutcome,
   listUuid: z.string(),
   count: z.number().int().nonnegative(),
   itemNames: z.array(z.string()),

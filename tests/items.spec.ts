@@ -160,10 +160,44 @@ describe('item tools', () => {
     });
   });
 
+  it('reports only completed changes in both batch responses', async () => {
+    const failed = { itemName: 'B', message: 'Rejected' };
+    const details = { failed, unprocessed: ['C'] };
+    const items = ['A', 'B', 'C'].map((itemName) => ({ itemName }));
+    mockSaveItemBatch.mockResolvedValueOnce({ ...details, completed: items.slice(0, 1) });
+    mockDeleteMultipleItemsFromList.mockResolvedValueOnce({ ...details, completed: ['A'] });
+    const saved = await getTool('saveItemBatch')!.callback({ listUuid, items });
+    const removed = await getTool('deleteMultipleItemsFromList')!.callback({ listUuid, itemNames: ['A', 'B', 'C'] });
+    expect(saved.structuredContent).toEqual({
+      listUuid,
+      ...details,
+      success: false,
+      count: 1,
+      items: [{ itemName: 'A', specification: null }],
+    });
+    expect(removed.structuredContent).toEqual({ listUuid, ...details, success: false, count: 1, itemNames: ['A'] });
+  });
+  it('queues an update behind a concurrent removal on the same list', async () => {
+    let release!: () => void;
+    mockRemoveItem.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    mockGetItems.mockResolvedValueOnce({ purchase: [] });
+    const removal = getTool('removeItem')!.callback({ listUuid, itemId: 'Milk' });
+    const update = getTool('updateItem')!.callback({ listUuid, itemName: 'Milk', specification: '1 L' });
+    await Promise.resolve();
+    expect(mockGetItems).not.toHaveBeenCalled();
+    release();
+    await removal;
+    expect((await update).isError).toBe(true);
+    expect(mockSaveItem).not.toHaveBeenCalled();
+  });
   it('normalizes successful batch mutations', async () => {
     const items = [{ itemName: 'Eggs', specification: '12' }, { itemName: 'Apples' }];
-    mockSaveItemBatch.mockResolvedValue(['', '']);
-    mockDeleteMultipleItemsFromList.mockResolvedValue(['', '']);
+    mockSaveItemBatch.mockResolvedValue({ completed: items, failed: null, unprocessed: [] });
+    mockDeleteMultipleItemsFromList.mockResolvedValue({ completed: ['Eggs', 'Apples'], failed: null, unprocessed: [] });
 
     const saveResult = await getTool('saveItemBatch')!.callback({ listUuid: 'list-1', items });
     const deleteResult = await getTool('deleteMultipleItemsFromList')!.callback({
@@ -176,6 +210,8 @@ describe('item tools', () => {
       success: true,
       listUuid: 'list-1',
       count: 2,
+      failed: null,
+      unprocessed: [],
       items: [
         { itemName: 'Eggs', specification: '12' },
         { itemName: 'Apples', specification: null },
@@ -186,6 +222,8 @@ describe('item tools', () => {
       success: true,
       listUuid: 'list-1',
       count: 2,
+      failed: null,
+      unprocessed: [],
       itemNames: ['Eggs', 'Apples'],
     });
   });

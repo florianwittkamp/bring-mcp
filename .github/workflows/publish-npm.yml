@@ -64,7 +64,7 @@ jobs:
           fi
           VERSION=${RELEASE_TAG#v}
           echo "Setting package.json version to $VERSION"
-          npm version "$VERSION" --no-git-tag-version
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
 
       - name: Normalize package metadata
         run: |

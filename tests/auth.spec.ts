@@ -19,7 +19,8 @@ jest.mock('bring-shopping', () => {
       const base64Url = Buffer.from(token).toString('base64');
       return {
         login: mockBringLogin,
-        loadLists: mockBringLoadLists,
+        uuid: 'test-user',
+        headers: {},
         bearerToken: `a.${base64Url}.a`,
       };
     }),
@@ -30,6 +31,7 @@ describe('BringClient Automatic Login', () => {
   beforeEach(() => {
     consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
     jest.clearAllMocks();
+    jest.spyOn(global, 'fetch').mockImplementation(async () => Response.json(await mockBringLoadLists()));
     mockBringOptions.length = 0;
     // Reset environment variables for each test to ensure isolation
     delete process.env.BRING_EMAIL;
@@ -39,7 +41,7 @@ describe('BringClient Automatic Login', () => {
   });
 
   afterEach(() => {
-    consoleErrorSpy.mockRestore();
+    jest.restoreAllMocks();
   });
 
   it('should automatically login on the first API call and succeed if credentials are valid', async () => {

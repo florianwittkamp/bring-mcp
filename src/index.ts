@@ -12,7 +12,7 @@ export type BringCredentials = {
   usesLegacyNames: boolean;
 };
 
-export function resolveCredentials(environment: NodeJS.ProcessEnv = process.env): BringCredentials {
+export function resolveCredentials(environment: Record<string, string | undefined> = process.env): BringCredentials {
   const email = environment.BRING_EMAIL ?? environment.MAIL;
   const password = environment.BRING_PASSWORD ?? environment.PW;
 

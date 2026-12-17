@@ -133,6 +133,18 @@ If ChatGPT cannot discover the server, make sure `tunnel-client run` is still ac
 
 ---
 
+### Working with list changes
+
+Use the exact article name from `getItems` for list changes. For both image tools, pass the `uuid` field from `getItemsDetails` as `itemId`.
+
+Batch operations stop on the first request error. Check `success` and review `failed` and `unprocessed` before retrying. The `items`, `itemNames` or `purchased` arrays contain confirmed changes only. A timeout can leave the last change uncertain. Re-read the list before repeating it.
+
+The server serializes changes to the same list within one client. Changes from another device can still occur between checking an item and updating it. If a configured default list disappears, select a list explicitly.
+
+### Request handling
+
+Each login or read attempt waits up to 15 seconds. The SDK may finish a timed-out login in the background. Reads and writes use a 15-second abort signal. Cancelling an MCP call skips queued changes and stops the remaining batch. Bring! may already have applied an in-flight change, so check the list before trying again. A 401 triggers one shared login and one retry. Reads can retry once after a 429, 502, 503 or 504. Each operation gets at most one retry.
+
 ## ⚙️ Setup and Installation
 
 1. **Clone the repo (or obtain the files)**
