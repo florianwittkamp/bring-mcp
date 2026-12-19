@@ -10,12 +10,22 @@
 
 This project implements a local Model Context Protocol (MCP) server in TypeScript that exposes the functionalities of the Bring! shopping list API. It enables applications like Claude Desktop to interact with your Bring! shopping lists using standardized MCP tools.
 
-The server integrates the `bring-shopping` npm package for Bring! API access and uses the MCP TypeScript SDK v2 server package to provide an MCP-compliant interface.
+The server integrates the `bring-shopping` npm package for Bring! API access and uses the MCP TypeScript SDK server package to provide an MCP-compliant interface.
 
 > **Disclaimer:**  
 > This is a personal project. I am not affiliated with Bring! Labs AG in any way.  
 > This project uses an **unofficial Bring! API**, which may change or be blocked at any time.  
 > This could cause the MCP server to stop functioning without prior notice.
+
+---
+
+## 🏠 Home Assistant OS
+
+Run Bring MCP on Home Assistant OS to keep your shopping lists available to ChatGPT or Codex when your computer is off. The app includes the OpenAI Secure MCP Tunnel client and connects outbound without opening a router port.
+
+[![Add the app repository to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fflorianwittkamp%2Fhome-assistant-apps)
+
+Install **Bring MCP** from the app store, then follow the [Home Assistant configuration guide](https://github.com/florianwittkamp/home-assistant-apps/blob/main/bring-mcp/DOCS.md). If you already run a tunnel client with the same tunnel ID, stop it before starting the app.
 
 ---
 
@@ -48,7 +58,7 @@ This is the recommended and most portable configuration. It ensures you always u
 
 ### Prerequisites
 
-- Node.js 24 or newer, including `npm`/`npx`
+- A Node.js runtime matching the `engines` field in [package.json](package.json), including `npm`/`npx`
 - ChatGPT developer-mode access
 - `Tunnels Read + Use` permissions in the relevant OpenAI Platform organization
 - A tunnel ID and runtime API key from [OpenAI Platform tunnel settings](https://platform.openai.com/settings/organization/tunnels)
@@ -90,7 +100,7 @@ Keep this process running while using the integration. The environment variables
 1. In ChatGPT, open **Settings → Security and login** and enable **Developer mode**.
 2. Open [ChatGPT Plugins](https://chatgpt.com/plugins) and select the plus button to create a developer-mode app.
 3. Enter a name and description, choose **Tunnel** under **Connection**, and select the tunnel created above (or enter its `tunnel_id`).
-4. Create the connection and review the 19 discovered Bring! tools.
+4. Create the connection and review the discovered Bring! tools.
 5. Start a new chat, enable the Bring connection from the tools menu, and try a request such as “Show my Bring shopping lists.”
 
 If ChatGPT cannot discover the server, make sure `tunnel-client run` is still active, rerun the `doctor` command, and verify that the tunnel is associated with the correct ChatGPT workspace. Secure MCP Tunnel is intended for private connections and developer-mode testing; publishing a public ChatGPT plugin requires a stable public HTTPS MCP endpoint.
@@ -129,7 +139,7 @@ These prompts change your live list. For a safe trial, replace “Test” with t
   - 🌐 Load translations & catalog
   - 📨 Retrieve pending invitations
 - Communicates via STDIO (for use with Claude Desktop or MCP Inspector)
-- Supports MCP protocol revision `2026-07-28` while continuing to serve legacy 2025 clients
+- Supports both modern and legacy MCP clients
 - Publishes tool titles, annotations, concrete input/output schemas, and machine-readable structured results
 - Marks tool failures with `isError: true` so clients can distinguish them from successful calls
 - Supports Bring! credentials via `.env` file or injected environment variables
@@ -280,7 +290,7 @@ npm run build
 
 ### Key Dependencies and Tools
 
-- `@modelcontextprotocol/server`: MCP SDK v2 server and STDIO protocol dispatcher
+- `@modelcontextprotocol/server`: MCP SDK server and STDIO protocol dispatcher
 - `@modelcontextprotocol/client`: Development-only client used for end-to-end protocol compatibility tests
 - `@modelcontextprotocol/inspector`: Run on demand with `npx` for testing and debugging MCP servers
 - `bring-shopping`: Node.js wrapper for the Bring! API
