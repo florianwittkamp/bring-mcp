@@ -8,7 +8,7 @@
 
 ![bring-mcp](./assets/header.jpg)
 
-This project implements a local Model Context Protocol (MCP) server in TypeScript that exposes the functionalities of the Bring! shopping list API. It enables applications like Claude Desktop to interact with your Bring! shopping lists using standardized MCP tools.
+Manage Bring! shopping lists with MCP tools. Ask your assistant to add groceries, check off purchases or read a list. Run the server locally over STDIO or use the [Home Assistant app](#-home-assistant-os) to connect **Home Assistant Assist**, **ChatGPT or Codex via the OpenAI Secure MCP Tunnel**, or both.
 
 The server integrates the `bring-shopping` npm package for Bring! API access and uses the MCP TypeScript SDK server package to provide an MCP-compliant interface.
 
@@ -21,11 +21,18 @@ The server integrates the `bring-shopping` npm package for Bring! API access and
 
 ## 🏠 Home Assistant OS
 
-Run Bring MCP on Home Assistant OS to keep your shopping lists available to ChatGPT or Codex when your computer is off. The app includes the OpenAI Secure MCP Tunnel client and connects outbound without opening a router port.
+The [Bring MCP app](https://github.com/florianwittkamp/home-assistant-apps/tree/main/bring-mcp) keeps the server running on Home Assistant OS when your computer is off. Choose either connection or enable both with the same Bring! account.
+
+| Connection            | Setup                                                                                                                                                                                                       |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Home Assistant Assist | Enable Assist, add the internal MCP endpoint to the Model Context Protocol Client integration and select **Bring! Shopping Lists** in your AI conversation agent’s tools. No tunnel credentials are needed. |
+| ChatGPT or Codex      | Enable the OpenAI Secure MCP Tunnel and enter the tunnel ID and runtime API key. The app connects outbound.                                                                                                 |
+
+Neither connection requires opening a router port.
 
 [![Add the app repository to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fflorianwittkamp%2Fhome-assistant-apps)
 
-Install **Bring MCP** from the app store, then follow the [Home Assistant configuration guide](https://github.com/florianwittkamp/home-assistant-apps/blob/main/bring-mcp/DOCS.md). If you already run a tunnel client with the same tunnel ID, stop it before starting the app.
+Install **Bring MCP** from the app store, then follow the [Home Assistant configuration guide](https://github.com/florianwittkamp/home-assistant-apps/blob/main/bring-mcp/DOCS.md). If you already run a tunnel client with the same tunnel ID, stop it before enabling that tunnel in the app.
 
 ---
 

@@ -21,7 +21,7 @@
   ],
   "author": "florianwittkamp",
   "license": "MIT",
-  "description": "MCP Server for Bring! Shopping",
+  "description": "MCP server for Bring! shopping lists. Use locally or with the Home Assistant app for Assist, the OpenAI Secure MCP Tunnel, or both.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/florianwittkamp/bring-mcp.git"
