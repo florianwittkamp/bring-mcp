@@ -77,7 +77,7 @@ export function registerTool<TInput extends ToolInputSchema, TOutput extends Too
         });
       const result =
         !annotations.readOnlyHint && typeof args.listUuid === 'string'
-          ? await inOrder(bc, args.listUuid, action)
+          ? await inOrder(bc, args.listUuid.toLowerCase(), action)
           : await action();
       const serialized = formatText ? formatText(result) : JSON.stringify(result, null, 2);
       return {

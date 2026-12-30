@@ -129,6 +129,18 @@ describe('user tools', () => {
     expect(mockLoadLists).toHaveBeenCalledTimes(1);
   });
 
+  it('matches the configured default list regardless of UUID casing', async () => {
+    const listUuid = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    mockGetUserSettings.mockResolvedValue({
+      usersettings: [{ key: 'defaultListUUID', value: listUuid.toUpperCase() }],
+    });
+    mockLoadLists.mockResolvedValue({ lists: [{ listUuid, name: 'Home' }] });
+
+    const result = await getTool('getDefaultList')!.callback({});
+
+    expect(result.structuredContent).toEqual({ listUuid, source: 'configured' });
+  });
+
   it('does not silently redirect a stale default to another list', async () => {
     mockGetUserSettings.mockResolvedValue({ userSettings: [{ key: 'defaultListUUID', value: 'gone' }] });
     mockLoadLists.mockResolvedValue({ lists: [{ listUuid: 'other', name: 'Work' }] });
