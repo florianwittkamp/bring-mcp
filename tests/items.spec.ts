@@ -194,6 +194,28 @@ describe('item tools', () => {
     expect((await update).isError).toBe(true);
     expect(mockSaveItem).not.toHaveBeenCalled();
   });
+  it('queues writes to the same list regardless of UUID casing', async () => {
+    const uuid = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    let release!: () => void;
+    mockRemoveItem.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    mockGetItems.mockResolvedValueOnce({ purchase: [] });
+    const removal = getTool('removeItem')!.callback({ listUuid: uuid, itemId: 'Milk' });
+    const update = getTool('updateItem')!.callback({
+      listUuid: uuid.toUpperCase(),
+      itemName: 'Milk',
+      specification: '1 L',
+    });
+    await Promise.resolve();
+    expect(mockGetItems).not.toHaveBeenCalled();
+    release();
+    await removal;
+    expect((await update).isError).toBe(true);
+    expect(mockSaveItem).not.toHaveBeenCalled();
+  });
   it('normalizes successful batch mutations', async () => {
     const items = [{ itemName: 'Eggs', specification: '12' }, { itemName: 'Apples' }];
     mockSaveItemBatch.mockResolvedValue({ completed: items, failed: null, unprocessed: [] });

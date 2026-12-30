@@ -108,9 +108,13 @@ export function registerUserTools(server: McpServer, bc: BringService) {
       ].find((setting) => setting.key === 'defaultListUUID');
       const listsResponse = loadListsOutputSchema.parse(await bc.loadLists());
       const lists = listsResponse.lists;
-      if (defaultListSetting && lists.some((list) => list.listUuid === defaultListSetting.value)) {
+      // UUIDs are case-insensitive; the setting and loadLists may differ in casing.
+      const configuredList = defaultListSetting
+        ? lists.find((list) => list.listUuid.toLowerCase() === defaultListSetting.value.toLowerCase())
+        : undefined;
+      if (configuredList) {
         return getDefaultListOutputSchema.parse({
-          listUuid: defaultListSetting.value,
+          listUuid: configuredList.listUuid,
           source: 'configured',
         });
       }
